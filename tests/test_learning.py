@@ -143,3 +143,12 @@ def test_implausible_overshoot_spike_is_not_learned():
     learner.observe(1300.0, 20.9, 21.0, False, None, 0.5)
     assert learner.model.cycles == 0 and learner.model.stop_bias == 0.0
     assert learner.model.overshoot == 0.0
+
+
+def test_describe_model_not_ready_and_ready():
+    d = learning.describe_model(learning.RoomModel(cycles=1), 0.5)
+    assert "2 more needed" in d["summary"]
+    ready = learning.RoomModel(heat_rate=1.0, cycles=3, coast_rise=0.4, stop_bias=0.1)
+    d = learning.describe_model(ready, 0.5)
+    assert d["stops_before_target_c"] == 0.5
+    assert d["starts_below_target_c"] == 0.7

@@ -10,6 +10,7 @@ from homeassistant.helpers.entity import EntityCategory
 
 from . import device_info
 from .const import DOMAIN
+from .learning import describe_model
 
 
 async def async_setup_entry(
@@ -60,6 +61,7 @@ class LearningSensor(SensorEntity):
                 "lag_min": _round(r.model.lag_min, 1),
                 "start_adjust_c": _round(r.model.start_adj),
                 "stop_bias_c": _round(r.model.stop_bias),
+                **describe_model(r.model, self._controller.start_deficit),
             }
             for entity_id, r in self._controller.learners.items()
         }

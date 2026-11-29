@@ -136,6 +136,35 @@ def learned_call(
     return base_calling and target - temp >= start_threshold
 
 
+def start_threshold(model: RoomModel, start_deficit: float) -> float:
+    """Degrees below target at which a ready room starts heating (see learned_call)."""
+    return max(start_deficit + model.start_adj, anticipation(model) + 0.2, 0.2)
+
+
+def describe_model(model: RoomModel, start_deficit: float) -> dict:
+    """Plain-language view of what a room has learned and how it changes decisions."""
+    stop = anticipation(model)
+    if not model.ready:
+        needed = max(0, READY_CYCLES - model.cycles)
+        summary = (
+            f"Learning: {model.cycles}/{READY_CYCLES} heating cycles observed"
+            f"; the fixed rules still apply ({needed} more needed)."
+        )
+    else:
+        summary = (
+            f"Stops heating {stop:.1f} °C before target (coast rise "
+            f"{model.coast_rise:.1f} + bias {model.stop_bias:+.1f}); starts when the "
+            f"temperature predicted {model.lag_min:.0f} min ahead is "
+            f"{start_threshold(model, start_deficit):.1f} °C below target."
+        )
+    return {
+        "stops_before_target_c": round(stop, 2),
+        "starts_below_target_c": round(start_threshold(model, start_deficit), 2),
+        "cycles_needed": READY_CYCLES,
+        "summary": summary,
+    }
+
+
 @dataclass
 class RoomLearner:
     """Transient observation state plus the persistent RoomModel."""
