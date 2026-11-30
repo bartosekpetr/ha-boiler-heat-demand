@@ -1,0 +1,117 @@
+name: Release
+
+# Publishes the GitHub release for a pushed version tag, so a tag can never sit
+# in the repository without a release the Marketplace and HACS can install
+# (v0.6.1 was tagged and pushed but had no release for weeks).
+#
+# This does not fire for the tags pushed by release-rc.yml: pushes made with the
+# built-in GITHUB_TOKEN deliberately do not trigger workflows, and that workflow
+# publishes its own pre-release. The "already released" check below keeps that
+# true even if the candidate workflow is ever switched to a personal token.
+
+on:
+  push:
+    tags:
+      - "v*"
+  # For a tag that was pushed before this workflow existed, or on a day the run
+  # failed: Actions -> Release -> Run workflow, and give it the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to publish, e.g. v0.6.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tag's own tree, so the manifest check and the release notes come
+          # from the released commit and not from whatever main carries today.
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::'${tag}' is not a vX.Y.Z[-suffix] tag."
+            exit 1
+          fi
+          version="${tag#v}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # A hyphen means a prerelease version (-rc.N, -beta.N, -alpha.N).
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+          echo "previous=$(git describe --tags --abbrev=0 --match 'v*' "${tag}^" 2>/dev/null || true)" \
+            >> "$GITHUB_OUTPUT"
+
+      - name: Check the manifest version matches the tag
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          manifest="$(python3 -c 'import json,pathlib;print(json.loads(pathlib.Path("custom_components/boiler_heat_demand/manifest.json").read_text(encoding="utf-8"))["version"])')"
+          if [ "$manifest" != "$VERSION" ]; then
+            echo "::error::manifest.json says ${manifest} but the tag says ${VERSION}. Bump the manifest and re-tag."
+            exit 1
+          fi
+
+      # A stable release asset is as public and as permanent as a candidate's,
+      # so the same gate applies to the tag's own tree. The checker itself is
+      # taken from the default branch rather than from the tag: tags older than
+      # the gate do not carry it, and a release of such a tag still has to be
+      # checked. `scripts/` only, so this adds no meaningful time.
+      - name: Fetch the house-data checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .house-data-gate
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Gate — the release carries no house data
+        run: python3 .house-data-gate/scripts/check_no_house_data.py --root .
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          PREVIOUS: ${{ steps.tag.outputs.previous }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::${TAG} already has a release; leaving it alone."
+            exit 0
+          fi
+
+          # Hand-written notes when the release has them, commit subjects otherwise.
+          if [ -f "RELEASE_NOTES_${VERSION}.md" ]; then
+            cp "RELEASE_NOTES_${VERSION}.md" notes.md
+          elif [ -n "$PREVIOUS" ]; then
+            printf '### Changes since %s\n\n' "$PREVIOUS" > notes.md
+            git log --no-merges --pretty='- %s' "${PREVIOUS}..${TAG}" >> notes.md
+          else
+            printf '%s\n' "$VERSION" > notes.md
+          fi
+
+          args=(--title "$TAG" --notes-file notes.md)
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" "${args[@]}"

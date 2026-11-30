@@ -25,9 +25,10 @@ To try changes in a real Home Assistant, copy or symlink `custom_components/boil
 ```bash
 python -m pytest -q tests
 python -m compileall -q custom_components tests
+python scripts/check_no_house_data.py
 ```
 
-CI (`.github/workflows/validate.yml`) runs the same two commands plus `hassfest` and the HACS validation. Pure decision logic lives in `demand.py` and `learning.py` and is tested directly; please add a test with any behaviour change, in `tests/test_demand.py`, `tests/test_learning.py` or `tests/test_ha_glue.py` as fits.
+CI (`.github/workflows/validate.yml`) runs the same three commands plus `hassfest` and the HACS validation. Pure decision logic lives in `demand.py` and `learning.py` and is tested directly; please add a test with any behaviour change, in `tests/test_demand.py`, `tests/test_learning.py` or `tests/test_ha_glue.py` as fits.
 
 ## Lint and style
 
@@ -37,7 +38,8 @@ There is no linter configured in the repo yet, so there is nothing to satisfy be
 
 - Keep each PR to one change; explain the behaviour change in the description.
 - Make sure the tests above pass.
-- Bump `manifest.json` `version` only if you are cutting a release (maintainer's call).
+- Bump `manifest.json` `version` only if you are cutting a release (maintainer's call). Nightly release candidates bump it themselves — see [docs/releases.md](docs/releases.md).
 - Dependabot PRs are maintainer-handled.
+- Never commit anything belonging to your own installation: no binding, registry, `.storage` or state file, no controller addresses, no tokens. This repository is public and a release published from it cannot be unpublished, so `scripts/check_no_house_data.py` fails the build on them — see [docs/releases.md](docs/releases.md#nothing-of-the-house-goes-into-a-release).
 
 By contributing you agree your work is released under the repository's [LICENSE](LICENSE).

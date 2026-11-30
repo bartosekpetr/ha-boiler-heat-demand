@@ -1,0 +1,158 @@
+name: Release candidate
+
+# Nightly release-candidate channel. When main has moved since the last version
+# tag and the Validate workflow is green for that exact commit, this bumps the
+# manifest to the next X.Y.Z-rc.N, tags it and publishes a GitHub *pre-release*.
+# Stable installs never see it; a test controller with pre-releases enabled for
+# this repository picks it up on its own. See docs/releases.md.
+
+on:
+  schedule:
+    # Nightly. Deliberately off the hour, since scheduled runs queue worst at :00.
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish even if main's tip already carries a version tag"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-candidate
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Unlike the other workflows this one pushes a commit and a tag, so it
+          # needs the checkout credentials to stay available.
+          persist-credentials: true
+
+      - name: Has main moved since the last release?
+        id: changes
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          tagged="$(git tag --points-at HEAD --list 'v*' | paste -sd, -)"
+          if [ -n "$tagged" ] && [ "$FORCE" != "true" ]; then
+            echo "::notice::No new commits: main's tip is already released as ${tagged}."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Is Validate green for this commit?
+        id: ci
+        if: steps.changes.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          conclusion="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/validate.yml/runs?head_sha=${sha}&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion != null)][0].conclusion // ""')"
+          if [ "$conclusion" = "success" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            # Not a job failure: Validate reports its own result. A candidate is
+            # just never cut from a commit that has not passed the full suite,
+            # including hassfest and the HACS validation.
+            echo "::notice::Skipping: Validate for ${sha} is '${conclusion:-not finished}', not 'success'."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.ci.outputs.proceed == 'true'
+        with:
+          python-version: "3.14"
+
+      # This repository is public, so the pre-release this job is about to
+      # publish is world-readable permanently: deleting it later does not
+      # unpublish it. Run the check here, on the exact tree being published,
+      # rather than trusting that Validate ran it on some earlier commit.
+      - name: Gate — the candidate carries no house data
+        if: steps.ci.outputs.proceed == 'true'
+        run: python scripts/check_no_house_data.py
+
+      - name: Work out the next candidate version
+        id: version
+        if: steps.ci.outputs.proceed == 'true'
+        run: |
+          set -euo pipefail
+          version="$(git tag --list | python scripts/rc_version.py \
+            --manifest custom_components/boiler_heat_demand/manifest.json)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # Captured before the bump commit exists, for the changelog range.
+          echo "previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)" \
+            >> "$GITHUB_OUTPUT"
+
+      - name: Bump the manifest version
+        if: steps.ci.outputs.proceed == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python - "$VERSION" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          version = sys.argv[1]
+          if not re.fullmatch(r"\d+\.\d+\.\d+-rc\.\d+", version):
+              raise SystemExit(f"{version!r} is not an X.Y.Z-rc.N version")
+
+          path = pathlib.Path("custom_components/boiler_heat_demand/manifest.json")
+          text = path.read_text(encoding="utf-8")
+          bumped, count = re.subn(
+              r'("version":\s*")[^"]*(")', rf"\g<1>{version}\g<2>", text
+          )
+          if count != 1:
+              raise SystemExit(f"expected one version field in the manifest, found {count}")
+          path.write_text(bumped, encoding="utf-8")
+          PY
+
+      - name: Commit and tag
+        if: steps.ci.outputs.proceed == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add custom_components/boiler_heat_demand/manifest.json
+          git commit -m "Release candidate ${VERSION}"
+          git tag -a "v${VERSION}" -m "Release candidate ${VERSION}"
+          # --atomic so a main push rejected by a concurrent change cannot leave
+          # a tag behind pointing at a commit nobody has.
+          git push --atomic origin HEAD:main "refs/tags/v${VERSION}"
+
+      - name: Publish the pre-release
+        if: steps.ci.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Release candidate, not a stable release. Controllers on the candidate"
+            echo "channel pick this up automatically; see [docs/releases.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/releases.md)."
+            echo
+            if [ -n "$PREVIOUS" ]; then
+              echo "### Changes since ${PREVIOUS}"
+              echo
+              git log --no-merges --pretty='- %s' "${PREVIOUS}..HEAD^"
+            fi
+          } > notes.md
+          gh release create "v${VERSION}" \
+            --title "v${VERSION}" \
+            --prerelease \
+            --notes-file notes.md
