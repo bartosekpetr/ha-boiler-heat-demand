@@ -72,6 +72,15 @@ Two consequences worth knowing:
 `v0.6.1` sat tagged in the repository for weeks with no release, so no
 Marketplace or HACS user could install it.
 
+### Publishing a tag that has no release
+
+Re-pushing an existing tag triggers nothing, so for a tag pushed before this
+workflow existed — or on a day the run failed — publish it by hand:
+**Actions → Release → Run workflow**, and give it the tag (for example
+`v0.6.1`). It checks out that tag's own tree, so the manifest check and the
+release notes come from the released commit rather than from whatever main
+carries today, and it leaves the release alone if one already exists.
+
 ## Why not a private repository
 
 A separate private repository for candidates does not work with the normal

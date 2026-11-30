@@ -13,6 +13,14 @@ on:
   push:
     tags:
       - "v*"
+  # For a tag that was pushed before this workflow existed, or on a day the run
+  # failed: Actions -> Release -> Run workflow, and give it the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to publish, e.g. v0.6.1"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -23,14 +31,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The tag's own tree, so the manifest check and the release notes come
+          # from the released commit and not from whatever main carries today.
+          ref: ${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Read the tag
         id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::'${tag}' is not a vX.Y.Z[-suffix] tag."
+            exit 1
+          fi
           version="${tag#v}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
