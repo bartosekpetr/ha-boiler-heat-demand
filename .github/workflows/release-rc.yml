@@ -75,6 +75,14 @@ jobs:
         with:
           python-version: "3.14"
 
+      # This repository is public, so the pre-release this job is about to
+      # publish is world-readable permanently: deleting it later does not
+      # unpublish it. Run the check here, on the exact tree being published,
+      # rather than trusting that Validate ran it on some earlier commit.
+      - name: Gate — the candidate carries no house data
+        if: steps.ci.outputs.proceed == 'true'
+        run: python scripts/check_no_house_data.py
+
       - name: Work out the next candidate version
         id: version
         if: steps.ci.outputs.proceed == 'true'

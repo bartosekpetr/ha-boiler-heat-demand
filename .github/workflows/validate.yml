@@ -47,6 +47,11 @@ jobs:
         run: python -m pytest -q tests
       - name: Compile integration and tests
         run: python -m compileall -q custom_components tests
+      # Fail on a pull request rather than on a release night: this repository
+      # is public and a release asset published from it cannot be unpublished.
+      # The release workflows run this again on the tree they publish.
+      - name: Check no house data is publishable
+        run: python scripts/check_no_house_data.py
 
   hassfest:
     runs-on: ubuntu-latest

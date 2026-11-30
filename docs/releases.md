@@ -60,6 +60,49 @@ Two consequences worth knowing:
   Validate does not re-run on the bump commit itself. Its parent passed, and the
   bump only rewrites the version string.
 
+## Nothing of the house goes into a release
+
+This repository is public, and a GitHub release asset published from it is
+world-readable permanently: deleting the release does not unpublish what has
+already been fetched. A release — candidate or stable — therefore carries the
+integration and nothing of the home it was developed against.
+
+`scripts/check_no_house_data.py` enforces that on the tracked tree, which for a
+HACS integration is exactly what the release asset contains. It refuses:
+
+- **house data files** by path — a Home Assistant binding, registry, state or
+  recorder file, a `.storage` entry, a key or a certificate, a house model;
+- **controller addresses** — private, link-local and CGNAT IPv4 addresses, and
+  the hostnames an instance is reached on (`*.local`, `*.duckdns.org`,
+  `*.nabu.casa`). Loopback stays allowed, because documentation needs it;
+- **credentials** — JWT-shaped tokens, which is what a Home Assistant long-lived
+  access token is, bearer headers with a literal value, supervisor tokens;
+- **entity exports and state pulls** — a *data* file (`.json`, `.yaml`, `.csv`,
+  `.txt`) with ten or more distinct entity IDs, or one with the key shape of a
+  real state pull (`entity_id` beside `last_changed`, `last_updated`,
+  `last_reported` or `context`).
+
+The last rule looks at data files only, on purpose. The README and the tests use
+entity IDs by the dozen — invented ones such as `switch.boiler` and
+`climate.living_room` — and the leak worth gating against is a copied data file,
+which is the form house data actually travels in.
+
+`tests/test_no_house_data.py` is the single exemption from the content rules,
+and only from those: testing them means containing exactly what they refuse.
+Everything in it is invented, and it is worth reading as the specification of
+what may not be published.
+
+It runs in three places: in Validate, so a pull request fails rather than a
+release night; and in both release workflows on the exact tree being published,
+because a scheduled run cannot be allowed to infer this from an earlier commit.
+`release.yml` takes the checker from `main` rather than from the tag, so tags
+older than the gate are still checked. Run it by hand before pushing anything
+that carries data:
+
+```sh
+python scripts/check_no_house_data.py
+```
+
 ## Cutting a stable release
 
 1. Decide the version, bump `manifest.json` to it (no suffix).
