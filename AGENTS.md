@@ -40,6 +40,7 @@ Inspect `git status` before editing. Preserve existing worktree changes and do n
   - `py -3 -m pytest -q tests`
   - `py -3 -m compileall -q custom_components tests`
 - CI is `.github/workflows/validate.yml`: Python tests and compileall, plus hassfest and HACS validation. Actions are pinned to commit SHAs (Dependabot updates them via `.github/dependabot.yml`) and the HA test dependency is pinned in `requirements-test.txt`; do not add it to integration runtime requirements. Security reporting policy: `SECURITY.md`.
+- Release automation: `.github/workflows/release-rc.yml` publishes a nightly `vX.Y.Z-rc.N` pre-release when `main` has moved and Validate is green for that commit (version maths in `scripts/rc_version.py`, tested in `tests/test_rc_version.py`); `.github/workflows/release.yml` publishes the GitHub release for any pushed `v*` tag. `docs/releases.md` is the release documentation. Candidates mean `manifest.json` on `main` can carry an `-rc.N` suffix between stable releases.
 - Update the README for user-visible behavior changes. `README.md` is the user/developer documentation.
 - Before claiming validation, report whether HA-specific tests actually ran or were skipped.
 

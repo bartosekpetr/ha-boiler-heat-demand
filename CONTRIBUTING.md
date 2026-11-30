@@ -37,7 +37,7 @@ There is no linter configured in the repo yet, so there is nothing to satisfy be
 
 - Keep each PR to one change; explain the behaviour change in the description.
 - Make sure the tests above pass.
-- Bump `manifest.json` `version` only if you are cutting a release (maintainer's call).
+- Bump `manifest.json` `version` only if you are cutting a release (maintainer's call). Nightly release candidates bump it themselves — see [docs/releases.md](docs/releases.md).
 - Dependabot PRs are maintainer-handled.
 
 By contributing you agree your work is released under the repository's [LICENSE](LICENSE).

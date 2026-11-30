@@ -1,0 +1,86 @@
+# Releases
+
+Two channels, one repository.
+
+| Channel | Who gets it | Tag | GitHub release |
+| --- | --- | --- | --- |
+| **Stable** | everyone, by default | `vX.Y.Z` | normal release |
+| **Candidate** | only controllers with *Pre-release* switched on | `vX.Y.Z-rc.N` | pre-release |
+
+A candidate is a real, installable version of the integration, published to the
+same repository. It is simply marked as a pre-release, which Home Assistant's
+Marketplace (and HACS before it) hides unless a controller opts in. That is what
+makes it possible to run a test version on a second controller while the boiler
+at home stays on the stable release.
+
+## Putting a controller on the candidate channel
+
+On the controller you want to test with:
+
+1. **Settings → Devices & services → Marketplace**, open the device page for
+   *Boiler Heat Demand*.
+2. Enable the **Pre-release** entity (it is disabled by default), then turn the
+   switch **on**.
+3. Update the integration. From now on this controller sees candidates as
+   available updates; **restart Home Assistant** after each update so the
+   dashboard card is re-registered.
+
+To move the controller back to stable, turn the switch off and reinstall the
+latest stable version. Candidate versions sort below the stable release that
+follows them (`0.6.2-rc.3` < `0.6.2`), so the next stable release always shows
+up as an update.
+
+Controllers that never touch the switch are unaffected: they only ever see
+`vX.Y.Z` releases.
+
+## How a candidate is cut
+
+`.github/workflows/release-rc.yml` runs nightly (02:41 UTC) and can also be
+started by hand from the Actions tab. It publishes a candidate **only** when
+both of these hold:
+
+- **main has moved** since the last release. The check is simply whether main's
+  tip already carries a `v*` tag; after a candidate is published its tip does,
+  so a quiet day publishes nothing.
+- **Validate is green for that exact commit** — the full suite including
+  `hassfest` and the HACS validation. A red or unfinished Validate run means the
+  night is skipped with a notice, not a failure.
+
+It then computes the next version with `scripts/rc_version.py` (the next patch
+of the newest stable tag, or the manifest version when that is already ahead),
+bumps `manifest.json`, commits that bump to main as `github-actions[bot]`, tags
+it and publishes the pre-release with the commit subjects since the last tag.
+
+Two consequences worth knowing:
+
+- Between releases, `manifest.json` on main carries a candidate version such as
+  `0.6.2-rc.1`. That is the version Home Assistant reports for a candidate
+  install, and `tests/test_manifest.py` already allows the suffix.
+- Pushes made with the built-in `GITHUB_TOKEN` do not trigger workflows, so
+  Validate does not re-run on the bump commit itself. Its parent passed, and the
+  bump only rewrites the version string.
+
+## Cutting a stable release
+
+1. Decide the version, bump `manifest.json` to it (no suffix).
+2. Add `RELEASE_NOTES_X.Y.Z.md` if the release deserves written notes; the
+   release body falls back to commit subjects without it.
+3. Commit as `Release X.Y.Z`, tag `vX.Y.Z`, push both.
+
+`.github/workflows/release.yml` publishes the GitHub release for any pushed
+`v*` tag, checking first that `manifest.json` matches the tag. Before it existed
+`v0.6.1` sat tagged in the repository for weeks with no release, so no
+Marketplace or HACS user could install it.
+
+## Why not a private repository
+
+A separate private repository for candidates does not work with the normal
+install path. Home Assistant's Marketplace requires a custom repository to be
+"a public repository on GitHub", and HACS states that "private GitHub
+repositories can not be used with HACS at all". Installing from a private
+repository means a third-party integration that holds a GitHub token in every
+test controller, or copying files in by hand — strictly more fragile than a
+pre-release in this repository, which no stable user ever sees.
+
+- <https://www.home-assistant.io/integrations/marketplace/>
+- <https://hacs.xyz/faq/private_repositories/>

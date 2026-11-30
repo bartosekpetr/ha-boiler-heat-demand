@@ -54,6 +54,12 @@ Use the button above, or open the Marketplace in Home Assistant, add this reposi
 
 HACS -> Custom repositories -> add this repo (Integration) -> install -> restart -> Add integration **Boiler Heat Demand**.
 
+### Testing release candidates
+
+Stable releases are what you get by default. Candidate versions (`vX.Y.Z-rc.N`) are published to this same repository as **pre-releases**, cut automatically from `main` once it has new commits and the full test suite is green. They are meant for a second controller, not the boiler you depend on.
+
+To put one controller on the candidate channel: **Settings -> Devices & services -> Marketplace**, open the *Boiler Heat Demand* device page, enable the **Pre-release** entity (disabled by default) and turn the switch on, then update and restart Home Assistant. Turn it off to go back to stable. Controllers that leave the switch alone never see candidates. Details in [docs/releases.md](docs/releases.md).
+
 ## Dashboard card
 
 The integration ships its own Lovelace card, so there is nothing extra to install through HACS. **Restart Home Assistant after installing or updating** – the card then appears in the dashboard card picker as *Boiler Heat Demand* and can be configured from the UI, no YAML needed.
