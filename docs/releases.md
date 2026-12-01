@@ -35,16 +35,21 @@ Controllers that never touch the switch are unaffected: they only ever see
 
 ## How a candidate is cut
 
-`.github/workflows/release-rc.yml` runs nightly (02:41 UTC) and can also be
-started by hand from the Actions tab. It publishes a candidate **only** when
-both of these hold:
+`.github/workflows/release-rc.yml` runs **when Validate finishes successfully on
+main** — in practice a couple of minutes after a merge. It can also be started by
+hand from the Actions tab, and a nightly cron at 02:41 UTC is kept as a backstop.
+It publishes a candidate **only** when both of these hold:
 
 - **main has moved** since the last release. The check is simply whether main's
   tip already carries a `v*` tag; after a candidate is published its tip does,
-  so a quiet day publishes nothing.
+  so a merge that changes nothing releasable publishes nothing. This is also the
+  loop guard — the bump commit tags main's tip, so a run triggered after it
+  publishes nothing.
 - **Validate is green for that exact commit** — the full suite including
-  `hassfest` and the HACS validation. A red or unfinished Validate run means the
-  night is skipped with a notice, not a failure.
+  `hassfest` and the HACS validation. The check is re-run against main's tip
+  rather than inherited from the triggering event, because the tip can already
+  be newer. A red or unfinished Validate means the run is skipped with a notice,
+  not a failure, and the next Validate to finish triggers another attempt.
 
 It then computes the next version with `scripts/rc_version.py` (the next patch
 of the newest stable tag, or the manifest version when that is already ahead),
@@ -59,6 +64,25 @@ Two consequences worth knowing:
 - Pushes made with the built-in `GITHUB_TOKEN` do not trigger workflows, so
   Validate does not re-run on the bump commit itself. Its parent passed, and the
   bump only rewrites the version string.
+
+### Why the trigger is not a clock
+
+It was a nightly cron to begin with, and that is not dependable on a quiet
+repository. GitHub queues scheduled runs at low priority, and this repository's
+own `Validate` history makes the cost measurable: against a midnight cron, the
+twelve scheduled runs from 2026-11-19 to 2026-11-30 started between 3 h 55 m and
+7 h 29 m late — twelve for twelve, median about 4 h 50 m. On 2026-12-01 both
+scheduled runs were dropped outright; other public repositories' crons fired
+normally that morning, so it was this repository's place in the queue rather than
+an outage.
+
+A `workflow_run` event is push-driven and arrives in seconds, so a candidate now
+appears a couple of minutes after a merge. It also matches the original intent
+more closely than a clock did: only a new commit produces a new green `Validate`,
+so a candidate is still cut only when something changed. The trade-off is one
+candidate per green merge to main rather than at most one per night, which for a
+test channel is the useful direction. The cron is kept as a backstop for the day
+the event is missed.
 
 ## Nothing of the house goes into a release
 
@@ -93,8 +117,8 @@ Everything in it is invented, and it is worth reading as the specification of
 what may not be published.
 
 It runs in three places: in Validate, so a pull request fails rather than a
-release night; and in both release workflows on the exact tree being published,
-because a scheduled run cannot be allowed to infer this from an earlier commit.
+release; and in both release workflows on the exact tree being published,
+because an automated run cannot be allowed to infer this from an earlier commit.
 `release.yml` takes the checker from `main` rather than from the tag, so tags
 older than the gate are still checked. Run it by hand before pushing anything
 that carries data:
