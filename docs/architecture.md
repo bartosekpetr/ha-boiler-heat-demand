@@ -4,20 +4,21 @@ What this integration is made of, which surface each module owns, and which way
 data flows across every edge — from a thermostatic radiator valve's `climate`
 state to a relay service call, and back.
 
-*Diagram current as of `b837a74` — 2026-11-29.* Kept up to date by the
+*Diagram current as of `9a41cbf` — 2026-12-02.* Kept up to date by the
 "Architecture diagram upkeep — HA boiler demand" routine, which re-checks this
 file against the commits made since that baseline whenever work happens in the
 project.
 
 Derived entirely from this repository: `custom_components/boiler_heat_demand/`,
-`tests/`, `.github/workflows/validate.yml`, `README.md`, `AGENTS.md` and
-`CONTRIBUTING.md` at commit `651ead3` ("Keep the minimum on/off lockout across
-reloads and restarts"; `manifest.json` version `0.6.0`, unchanged since the
-`c30b59a` release) and re-checked through `b837a74`. The last commit to touch
-code is `246bd15`, a `ruff format` reflow of three `controller.py` statements
-plus a reason on an existing `noqa: BLE001` — no statement, branch or call
-changed; every commit since has touched only this document, so the behaviour
-described here still holds. **No live
+`tests/`, `scripts/`, `.github/workflows/` (`validate.yml`, `release.yml`,
+`release-rc.yml`), `README.md`, `docs/releases.md`, `AGENTS.md` and
+`CONTRIBUTING.md` at commit `9a41cbf` ("Cut candidates when Validate goes green,
+not on a clock"; `manifest.json` version `0.6.1`). Since the previous baseline
+`b837a74` the control loop did not change at all: the only commit touching
+integration code is `f225753`, which adds `learning.describe_model` and publishes
+its output as attributes on the *Rooms learned* sensor (§4.3, §4.6). What did
+change is outside the loop and is new to this document — a **release pipeline
+that publishes this repository to the world with nobody acting** (§5.1). **No live
 Home Assistant, boiler, relay or valve was touched.** Every edge below is
 marked `measured-by-test`, `observed-only` or
 `inferred` in §8, and the places that were never probed are named there rather
@@ -28,7 +29,9 @@ Home Assistant device ("Automated Boiler"), eleven entities, zero runtime
 dependencies** (`manifest.json` `"requirements": []`). The control
 loop is a single `async` evaluation, serialised behind a lock, that reads the
 Home Assistant state machine and writes exactly one thing: a `turn_on` /
-`turn_off` service call on a relay entity.
+`turn_off` service call on a relay entity. Two further Python files live in
+`scripts/`: they are release tooling, never imported by the integration and
+never loaded by Home Assistant (§2, §5.1).
 
 ---
 
@@ -90,6 +93,7 @@ Home Assistant state machine and writes exactly one thing: a `turn_on` /
   │                         Maximum PID demand         Reset learning        │
   │                         Cumulative PID demand                            │
   │                         Cumulative temp delta                            │
+  │  sensor.py ALSO imports learning.describe_model directly (§4.6)          │
   │  all 11 under ONE device: 'Automated Boiler'  (DOMAIN, entry_id)         │
   └─────┬────────────────────────────────────────────────────────────────────┘
         │ down: states over the HA websocket
@@ -105,6 +109,11 @@ Home Assistant state machine and writes exactly one thing: a `turn_on` /
       config_flow.py ──▶ devices.py ──▶ entity/device/area registries
       valve DEVICES ▸ climate entities ▸ areas ▸ rooms; stored only as
       valve_entities, so every earlier config entry still loads unchanged
+
+  publication path, not part of the loop and not inside Home Assistant at all:
+      Validate green on main ──▶ release-rc.yml ──▶ manifest bump + v*-rc.N tag
+      pushed to main ──▶ GitHub pre-release ──▶ HACS, but only on a controller
+      that enabled Marketplace's own 'Pre-release' switch              (§5.1)
 ```
 
 Same graph in Mermaid, with every direction made explicit:
@@ -119,8 +128,9 @@ graph TB
         RELAY["Relay entity<br/>switch.* or input_boolean.*"]
         NOTIFY["notify.* service"]
         BOILER["GAS BOILER<br/>never read, never addressed"]
-        HACS["HACS / Marketplace<br/>install + update"]
-        CI["GitHub Actions<br/>validate.yml"]
+        HACS["HACS / Marketplace<br/>install + update<br/>owns the Pre-release switch"]
+        CI["GitHub Actions<br/>validate · release · release-rc"]
+        REL["GitHub Releases<br/>stable + pre-release assets"]
     end
 
     subgraph core["Home Assistant core"]
@@ -165,6 +175,7 @@ graph TB
     CONST --> CTRL
     CONST --> FLOW
     CTRL -->|"_publish → listener callbacks"| ENT
+    ENT -->|"sensor.py imports describe_model —<br/>the ONE entity→pure edge, §4.6"| LEARN
     ENT -->|"async_write_ha_state"| SM
     ENT -->|"button.press → async_set_manual_override<br/>async_resume_automatic, async_reset_learning"| CTRL
     INIT -->|"creates, async_load, start/stop"| CTRL
@@ -178,7 +189,9 @@ graph TB
     SM -->|"hass.states / entities / devices<br/>over the websocket"| CARD
     CARD -->|"callService button.press"| SM
     HACS -->|"installs / updates the whole folder"| integ
-    CI -->|"ruff, pytest, compileall, hassfest, HACS"| integ
+    CI -->|"ruff, pytest, compileall, hassfest, HACS,<br/>no-house-data gate"| integ
+    CI -->|"release-rc: bumps the manifest, tags main,<br/>publishes a pre-release — §5.1"| REL
+    REL -->|"stable to everyone; a pre-release only to<br/>a controller that opted in"| HACS
 ```
 
 ---
@@ -193,9 +206,10 @@ graph TB
 | `devices.py` | registry glue only: device→`climate`, `climate`→device, device→PID `sensor`, entity/device→area | yes |
 | `config_flow.py` | setup and options: relay pick, valve **devices** (+ orphan climate entities), all tuning numbers, and the room-confirmation steps | yes |
 | `__init__.py` | entry lifecycle, the `Automated Boiler` `DeviceInfo`, the card's static route and `extra_js_url`, and relay-off on **deletion** | yes |
-| `binary_sensor.py` / `sensor.py` / `button.py` | 11 entities. Pure views over `BoilerController` attributes plus four command buttons | yes |
+| `binary_sensor.py` / `sensor.py` / `button.py` | 11 entities. Views over `BoilerController` attributes plus four command buttons — except that since `f225753` `sensor.py` also imports `learning.describe_model` directly (§4.6) | yes |
 | `const.py` | config keys, defaults, `STORAGE_VERSION`, `SAVE_DELAY_S`, `RELAY_VERIFY_SECONDS`, `PLATFORMS` | no |
 | `frontend/…card.js` | the Lovelace card, its editor, and the dashboard strategy. Plain web components, no build step, **no privileged access** — it is an ordinary frontend client | browser only |
+| `scripts/rc_version.py` · `scripts/check_no_house_data.py` | release tooling: the next `X.Y.Z-rc.N` from the git tags, and the gate that refuses to publish anything of the house. Standard library only, so the workflows need no install step | **no** — and never imported by the integration either |
 
 **What is *not* part of this system.** The boiler's own controls, the relay
 hardware, the TRVs and their PID algorithms, the integrations that publish those
@@ -205,6 +219,13 @@ relay entity. It computes a request for heat; it does not modulate, it does not
 sequence a pump, it does not implement DHW priority, and it has no concept of
 flow temperature. Boiler safety stays with the boiler (`README.md`,
 `manifest.json` `iot_class: calculated`).
+
+**Nor is the update channel.** The *Pre-release* switch that puts a controller on
+the candidate channel (`README.md`, `docs/releases.md`, §5.1) is an entity of
+**HACS/Marketplace's own device**, not of *Automated Boiler*. Looking for it
+among the eleven entities below is the first thing a reader gets wrong: this
+integration ships no update entity, no version entity, and has no awareness of
+which channel installed it.
 
 **What survives a component being removed.**
 
@@ -219,6 +240,10 @@ flow temperature. Boiler safety stays with the boiler (`README.md`,
 - Remove the relay entity (it goes `unavailable`): the loop keeps evaluating,
   publishes demand, and after `relay_timeout_minutes` raises `relay_unavailable`
   — but it can no longer influence the boiler at all.
+- Remove `scripts/`: every installed controller runs exactly as before, and
+  **nothing new can ever be published** — Validate fails at its house-data step
+  and both release workflows fail at theirs. The widest blast radius in the
+  repository and the narrowest effect on a house.
 
 ---
 
@@ -392,12 +417,25 @@ by reporting `nan`; it falls back to the valves.
 | | |
 |---|---|
 | **In** | one `observe(now, temp, target, heating, outdoor, start_deficit)` per room per cycle. `heating` is `boiler_is_on AND room.calling` |
-| **Out** | a mutated `RoomModel`; `learned_call` returns a refined boolean; `anticipation` the early-stop margin |
+| **Out** | a mutated `RoomModel`; `learned_call` returns a refined boolean; `anticipation` the early-stop margin; `start_threshold` and `describe_model` the same arithmetic in a shape the *Rooms learned* sensor can publish |
 | **Persistence** | `RoomModel.to_dict` / `from_dict`. **Every** stored field is re-validated and clamped on load, and a non-`int` `cycles` is dropped |
 | **Gates** | rate samples need a 15 min–2 h window; `ready` needs 3 complete coast cycles **and** a non-`None` `heat_rate`; a coast rise or overshoot above 10 °C is discarded as a sensor glitch, not learned |
 
 `learned_call` is a refinement, never an override of safety: it only changes
 `base_calling`, and everything in §3 gate 6–7 still runs on top.
+
+`describe_model` (added at `f225753`) is **presentation, not decision** — nothing
+in the control loop reads it, and `start_threshold` is a named copy of the
+expression already inside `learned_call` rather than a new rule. Two things about
+its output mislead if read at face value. `starts_below_target_c` is
+`max(start_deficit + start_adj, anticipation + 0.2, 0.2)`, so it depends on the
+**currently configured** start threshold and not only on what the room learned:
+editing that option moves the published number for every room without a single
+new cycle being observed. And both `stops_before_target_c` and
+`starts_below_target_c` are computed for models that are **not** `ready`, where
+`learned_call` returns `base_calling` and uses neither — they describe what the
+room *would* do once it is ready. Only the `summary` string says that the fixed
+rules are still the ones in force.
 
 ### 4.4 `devices.py` — registry glue
 
@@ -448,16 +486,32 @@ Eleven entities, all under one `DeviceInfo` identified by
 |---|---|---|
 | `binary_sensor` **Heat demand** | `decision.demand`, `decision.calling`, `max_deficit`, `safety_override`, `manual_override`, `manual_override_seconds_left`, `alerts` | the card's and strategy's anchor entity |
 | `sensor` **Rooms calling for heat** | `len(decision.calling)` | |
-| `sensor` **Rooms learned** (diagnostic) | count of ready models + full per-room model as attributes | the only window into `learning.py` |
+| `sensor` **Rooms learned** (diagnostic) | count of ready models + the full per-room model as attributes, and since `f225753` `describe_model`'s `stops_before_target_c`, `starts_below_target_c`, `cycles_needed` and `summary` | the only window into `learning.py`; the two derived degrees are partly a function of **config**, and are published even for a model that is not `ready` (§4.3) |
 | `sensor` **Maximum room temperature deficit** (diagnostic) | `max_deficit`; attributes `demand_mode`, `effective_temperature_deficit`, `start_deficit`, `stop_deficit`, `manual_override` | raw `target − current`, not learning-adjusted |
 | `sensor` **Maximum PID demand** | `max_pid_demand`; attribute `pid_source_by_valve` | pre-existing identity; must stay intact |
 | `sensor` **Cumulative PID demand** | `cumulative_pid_demand` | live **sum**, can exceed 100 %; not a time integral |
 | `sensor` **Cumulative temperature delta** | `cumulative_temp_delta` | live sum of `max(0, target − current)`; not a time integral |
 | 4 × `button` | `async_set_manual_override(True/False)`, `async_resume_automatic()`, `async_reset_learning()` | the **only write surface** into the controller |
 
-Every entity is `should_poll = False` and refreshed by `_publish`. They are pure
+Every entity is `should_poll = False` and refreshed by `_publish`. They are
 views: the attributes are read at render time from live controller fields, so two
 entities can never disagree about a cycle.
+
+**One module in this layer is no longer only a view.** `f225753` gave `sensor.py`
+a direct `from .learning import describe_model`, and `LearningSensor` calls it
+inside `extra_state_attributes` with `self._controller.start_deficit`. Every
+other entity module imports nothing but `device_info` and `const`, so this is the
+**only edge from the entity layer into the pure core that does not pass through
+`controller.py`** — visible in the §1 diagrams as `ENT → LEARN`. The practical
+consequence is a new break path: a change to `describe_model`'s signature or to
+`controller.start_deficit` can fail an entity's attribute render with
+`controller.py`'s own logic untouched. It is contained but not harmless. The
+render happens inside `async_write_ha_state`, so when the controller drives it
+`_publish`'s per-listener `try` (§4.1) does catch the raise — the boiler keeps
+switching, *Rooms learned* silently stops updating, and the only trace is one
+`Updating a Boiler Heat Demand entity failed` traceback in the log. The writes
+Home Assistant makes itself, such as the first one when the entity is added,
+are **outside** that guard.
 
 ### 4.7 `frontend/boiler-heat-demand-card.js` — card and dashboard strategy
 
@@ -502,11 +556,19 @@ YAML once.
 | **A HACS / Marketplace auto-update of this integration** | replaces the whole folder, card file included. Until HA is **restarted** the card route is not re-registered, and until the browser refetches, **a live browser can run a card from a different version than the backend** | reinstall the previous release |
 | **An HA area rename or reassignment** | nothing, until someone ticks *Re-detect rooms*. Stored `rooms` is a snapshot. When it is re-run, renamed rooms get new learner keys and **start learning from zero** | none — the old models are orphaned, not restored |
 | **A `climate` entity-id rename** for a valve with no room | same: that valve's room key changes, its model is orphaned | none |
+| **A merge to `main` whose Validate run goes green** | `release-rc.yml` bumps `manifest.json`, commits that bump to `main` as `github-actions[bot]`, tags `vX.Y.Z-rc.N` and publishes a **public pre-release**, a couple of minutes after the merge, with nobody approving the publication | the release can be deleted; the published **asset cannot be unpublished**. §5.1 |
 | **Dependabot** bumps the SHA-pinned CI actions and `pytest-homeassistant-custom-component==0.13.375` | CI only; actions are SHA-pinned and the HA test dep is version-pinned, deliberately **not** a runtime requirement | revert the PR |
+| **A GitHub Actions runner image**, or the `git`, `gh` and `python3` inside it | all three workflows shell out to unpinned tooling; only the `actions/*` steps are SHA-pinned. `setup-python` asks for `3.14` | none — the image is GitHub's |
 | **A valve or sensor simply going quiet** | after `valve_timeout_minutes` it is treated as unavailable; a whole room unresponsive follows the configured failsafe (`ignore` / `call_for_heat` / `hold_last`) | n/a — this is designed behaviour |
 
-**No rollback at all** for three things, worth knowing before touching them:
+**No rollback at all** for four things, worth knowing before touching them:
 
+- **Anything published.** This repository is public, so a release asset is
+  world-readable permanently: deleting the release does not unpublish what has
+  already been fetched. That is the whole reason
+  `scripts/check_no_house_data.py` exists and why it runs three times — on every
+  pull request, and again inside each release workflow on the exact tree being
+  published (`AGENTS.md`: do not relax the gate to make a commit pass).
 - **`Reset learning`** calls `Store.async_remove()`. Every room's model is gone
   immediately; the relay lockout record is rewritten only if this controller has
   commanded the relay since it loaded (§3). There is no backup.
@@ -516,6 +578,117 @@ YAML once.
   Home Assistant kill loses up to five minutes of learning progress — bounded
   and harmless, but it means "the model updated" and "the model is on disk" are
   not the same claim.
+
+### 5.1 The release pipeline — the part that acts with nobody acting
+
+New since the `b837a74` baseline, and the only component in this repository that
+reaches the outside world by itself. It runs entirely on GitHub; no part of it
+is inside Home Assistant, and nothing in the control loop knows it exists.
+
+```
+  a human merges to main
+         │
+         ▼
+  ┌──────────────────────────────┐  ruff · pytest · compileall
+  │ Validate   (push and PR)     │  check_no_house_data · hassfest · HACS
+  └──────┬───────────────────────┘
+         │ (1) workflow_run: completed, head branch main
+         ▼
+  ┌────────────────────────────────────────────────────────────────────────┐
+  │ release-rc.yml                                                         │
+  │   checks out main's TIP ── not the commit that triggered this run      │
+  │   tip already carries a v* tag?     ── yes ──▶ skip, ::notice:: only   │
+  │   Validate green for the TIP?       ── no  ──▶ skip, ::notice:: only   │
+  │   check_no_house_data on the exact tree about to be published          │
+  │   rc_version.py: newest stable tag + 1 patch, or the manifest when     │
+  │                  it is already ahead          ──▶  X.Y.Z-rc.N          │
+  │   bump manifest ▸ commit ▸ tag ▸ git push --atomic  main + tag         │
+  └──────┬─────────────────────────────────────────┬───────────────────────┘
+         │ (2) gh release create --prerelease      │ (3) that push uses the
+         ▼                                         │ built-in GITHUB_TOKEN, so
+  ┌──────────────────────────┐                     │ it triggers NO workflow:
+  │ GitHub pre-release       │                     │ no Validate, no Release
+  │ vX.Y.Z-rc.N              │                     ▼
+  └──────┬───────────────────┘            loop guard, and the reason
+         │                                Release never double-publishes
+         │ (4) the other lane: a v* tag pushed BY A HUMAN
+         │     release.yml ▸ manifest-matches-tag ▸ gate taken from MAIN
+         │     ▸ gh release create          ──▶  stable GitHub release
+         ▼
+  ┌────────────────────────────────────────────────────────────────────────┐
+  │ HACS / Marketplace                                                     │
+  │   a stable release  ──▶ every controller                               │
+  │   a pre-release     ──▶ ONLY a controller whose own Marketplace        │
+  │                         'Pre-release' switch is on — a HACS entity,    │
+  │                         not one of this integration's eleven (§2)      │
+  └──────┬─────────────────────────────────────────────────────────────────┘
+         │ (5) replaces custom_components/boiler_heat_demand wholesale;
+         ▼     the card route is re-registered only at the next HA START
+  the installation
+```
+
+```mermaid
+flowchart TB
+    MERGE["A human merges to main"] -->|"push"| VAL["Validate<br/>ruff · pytest · compileall<br/>check_no_house_data · hassfest · HACS"]
+    VAL -->|"(1) workflow_run completed,<br/>head branch main"| RC["release-rc.yml"]
+    CRON["cron 02:41 UTC<br/>backstop only"] -.->|"hours late or dropped —<br/>observed-only, §8"| RC
+    RC -->|"tip already v*-tagged → skip<br/>::notice::, not a failure"| SKIP["No candidate published"]
+    RC -->|"Validate not green for the TIP → skip"| SKIP
+    RC -->|"check_no_house_data on the published tree"| GATE["scripts/check_no_house_data.py"]
+    GATE -->|"any finding → the job fails"| SKIP
+    RC -->|"next version from the git tags"| RCV["scripts/rc_version.py<br/>X.Y.Z-rc.N"]
+    RCV -->|"bump manifest, commit, tag,<br/>git push --atomic main + tag"| PUSH["main + refs/tags/vX.Y.Z-rc.N"]
+    PUSH -->|"(3) pushed with GITHUB_TOKEN:<br/>triggers NO workflow"| NOOP["No Validate, no Release<br/>— the loop guard"]
+    RC -->|"(2) gh release create --prerelease"| PRE["GitHub pre-release"]
+    HUMANTAG["A v* tag pushed by a human"] -->|"(4) manifest must match the tag;<br/>gate fetched from main, not the tag"| RELW["release.yml"]
+    RELW -->|"gh release create"| STABLE["GitHub stable release"]
+    PRE -->|"only if the controller's own<br/>Pre-release switch is on"| HACS2["HACS / Marketplace"]
+    STABLE -->|"to every controller"| HACS2
+    HACS2 -->|"(5) replaces the whole folder;<br/>card route waits for an HA start"| INST["The installation"]
+```
+
+Five properties of this pipeline are not what the picture suggests:
+
+1. **A candidate is cut from `main`'s tip, not from the commit that woke the
+   workflow.** The checkout step passes no `ref`, so it takes the default
+   branch's tip, which can already be newer than the commit whose Validate run
+   fired the `workflow_run` event. The green-Validate check is therefore re-run
+   **against the tip** rather than inherited from the event. The result is
+   self-consistent — nothing is ever published without a green Validate for that
+   exact tree — but "the commit that turned green" and "the commit that got
+   released" are two different commits, and the release notes range
+   (`PREVIOUS..HEAD^`) is computed against the tip.
+2. **The bump commit is deliberately invisible to CI, and three things rest on
+   that.** It is pushed with the built-in `GITHUB_TOKEN`, and GitHub does not
+   start workflows for such pushes. That single property terminates the loop,
+   stops `release.yml` from publishing the rc tag a second time, and means
+   **`main`'s tip can carry a `manifest.json` that no Validate run has ever
+   tested.** The tree is identical to the validated one apart from one quoted
+   version string — but the guarantee is "one `re.subn` with a `count != 1`
+   check", not a test run.
+3. **`release.yml` runs the gate from `main`, not from the tag it is
+   publishing.** Deliberate, and stated in the workflow: tags older than the gate
+   do not contain it, and a release of such a tag still has to be checked. The
+   consequence is that the rule applied to a stable release is whatever `main`
+   says *today*, so the gate can tighten or loosen under an old tag with nothing
+   about that tag changing.
+4. **The version a user sees installed is as often chosen by the workflow as by
+   a person.** `rc_version.py` normally bases candidates on the next patch of the
+   newest stable tag, but a `manifest.json` already *ahead* of that tag wins —
+   which is how writing `0.7.0` by hand yields `0.7.0-rc.1` instead of
+   `0.6.2-rc.1`. Between stable releases, `main`'s manifest carrying an `-rc.N`
+   suffix is the normal state, not a mistake (`AGENTS.md`).
+5. **Not publishing is a green run, not a red one.** Both guards exit through
+   `::notice::` and `proceed=false`, because Validate reports its own result and
+   a commit with nothing releasable is not a failure. Nothing anywhere turns red
+   to announce "no candidate today" — the signal is the absence of a release,
+   which is exactly the signal a reader is least likely to go looking for.
+
+The `workflow_run` trigger replaced a cron at `9a41cbf` for a measured reason,
+not a stylistic one: scheduled runs on this repository started 4 to 7.5 hours
+after the cron for twelve consecutive days, and on 2026-12-01 both were dropped
+entirely. The cron is kept as a backstop with every guard unchanged. That
+measurement is someone else's, about those dates — see §8.
 
 ---
 
@@ -591,6 +764,15 @@ Read the symptom, suspect the right component. Several rows are **not faults.**
 | Manual OFF, but the boiler is heating | **not a fault** — frost protection | `force_on` beats a manual OFF by design; the card shows the *Low-temperature safety active* banner |
 | Changing a valve's HA area did nothing | **not a fault** | stored `rooms` is a snapshot; tick *Re-detect rooms* in options |
 | `Cumulative PID demand` over 100 % | **not a fault** | it is a live sum across active valves, not a percentage of anything and not a time integral |
+| *Rooms learned* shows `starts_below_target_c` moving with no new cycles | **not a fault** | it is derived from the **configured** start threshold as well as from the model; §4.3 |
+| *Rooms learned* shows `stops_before_target_c` for a room that is not `ready` | **not a fault** | the number is published for every model; an unready room is still on the fixed rules. Read its `summary` |
+| *Rooms learned* froze while every other entity kept updating | **`sensor.py` → `learning.py`**, the §4.6 edge | its `extra_state_attributes` raised inside `async_write_ha_state`; `_publish` caught it so the boiler is unaffected. Grep the log for `Updating a Boiler Heat Demand entity failed` |
+| A merge landed, Validate went green, no candidate appeared | **not a fault** — a skip | `release-rc.yml` publishes only when main's tip carries no `v*` tag *and* Validate is green for that tip. Both skips are `::notice::`, so the Actions list shows a green run that published nothing |
+| A candidate was cut from a commit newer than the one whose Validate went green | **by design** | the checkout takes main's tip and re-checks Validate against it; §5.1 |
+| A `v*` tag sits in the repository with no release | `release.yml` never ran for it — pushed before the workflow existed, or pushed with `GITHUB_TOKEN` | Actions → *Release* → **Run workflow** with the tag. It refuses if `manifest.json` does not match the tag |
+| `main`'s `manifest.json` says `0.6.2-rc.3` | **not a fault** | between stable releases the bot's bump commit is on main; `rc_version.py` reads it as the base for the next candidate |
+| A controller updated itself to an `-rc` version unasked | the controller's Marketplace *Pre-release* switch | that switch is a HACS entity, not one of this integration's eleven; §2 |
+| Validate fails only at *Check no house data is publishable* | `scripts/check_no_house_data.py` — and read it as a real finding before anything else | it refuses controller addresses, tokens, `.storage`/registry/recorder paths, and data files shaped like a state pull. Do not relax the gate to make a commit pass (`AGENTS.md`) |
 
 ---
 
@@ -604,6 +786,8 @@ live hardware. No live Home Assistant, relay, boiler or valve was contacted.
 |---|---|
 | `demand.py` decision logic: parsing, staleness, aggregation, all three demand modes, `decide` arbitration, area grouping, PID scoring | ✅ **measured-by-test** — `tests/test_demand.py`, 40 tests, pure functions |
 | `learning.py` model, clamping on load, coast/overshoot gates | ✅ **measured-by-test** — `tests/test_learning.py`, 9 tests |
+| `describe_model`'s two derived degrees, for a ready and a not-ready model | ✅ **measured-by-test** — `tests/test_learning.py::test_describe_model_not_ready_and_ready` |
+| *Rooms learned* actually publishing those attributes through `LearningSensor` | ⚪ **inferred** — the test covers `describe_model`, not the sensor's `extra_state_attributes`, and nothing asserts that `controller.start_deficit` is the value handed to it |
 | state machine → `_snapshot` → PID source resolution (device sensor, climate attribute, legacy entry) | ✅ **measured-by-test** — `tests/test_ha_glue.py` against real device/entity registries |
 | `_command` → relay service call, and relay state read back | ✅ **measured-by-test** — PID-driven relay switching, failsafe, and "no evaluation commands the relay after `stop()`" |
 | restart behaviour: deferred first evaluation, missing valves not switching a running relay off | ✅ **measured-by-test** |
@@ -624,14 +808,23 @@ live hardware. No live Home Assistant, relay, boiler or valve was contacted.
 | behaviour against any specific TRV vendor (Zigbee2MQTT, ZHA, Z-Wave, Matter, Danfoss/Sonoff/Aqara attribute shapes) | ⚪ **inferred** — `PID_ATTRIBUTE_CANDIDATES` is a name list, not a measured compatibility matrix |
 | reload/restart interaction with a live HA frontend and browser cache | ⚪ **inferred** — reasoned from `async_setup`, `add_extra_js_url` and `cache_headers=False`; never observed in a browser |
 | config-flow behaviour against a large real installation (dozens of devices, mixed areas) | ⚪ **not probed** |
+| `scripts/rc_version.py` version maths, including the manifest-ahead case | ✅ **measured-by-test** — `tests/test_rc_version.py` |
+| `scripts/check_no_house_data.py` path, address, credential and state-pull rules | ✅ **measured-by-test** — `tests/test_no_house_data.py`, itself the one file exempt from the content rules so that it can contain what they refuse |
+| `release-rc.yml` and `release.yml` end to end — the `workflow_run` trigger, both skips, the `--atomic` push, `gh release create --prerelease` | ⚪ **inferred** — YAML and shell read only. Nothing in this repository executes a workflow, so the only evidence the pipeline works is the releases it has already published |
+| `GITHUB_TOKEN` pushes not triggering workflows — the loop guard of §5.1 | ⚪ **inferred from GitHub's documented behaviour**, not from an observed run here. If it ever stopped holding, the `v*`-tag check in `release-rc.yml` and the "already released" check in `release.yml` are the second line |
+| scheduled-run latency on this repository — 4 to 7.5 h late for twelve days, both runs dropped on 2026-12-01 | 🟡 **observed-only, and not this routine's measurement** — recorded in `release-rc.yml`'s header comment and `docs/releases.md` at `9a41cbf`. A fact about those dates, not a standing property of GitHub |
+| HACS/Marketplace honouring the pre-release flag, and the *Pre-release* switch gating it | ⚪ **inferred** — read from HACS's documented behaviour and `README.md`. This routine installs nothing and contacted no controller |
 
-Three gaps are worth closing if this diagram is ever used for change planning:
+Four gaps are worth closing if this diagram is ever used for change planning:
 the card's browser-side rendering has no automated coverage at all (the strategy
 does); the `notify` path — the one that is supposed to wake a human when the
-relay is stuck — is the least exercised edge in the system; and, newly at
-`651ead3`, the relay lockout's *decision* side is tested while its *persistence*
-side is not, so a change to `_dump` or `async_load` could break the carry-over
-with every existing test still green.
+relay is stuck — is the least exercised edge in the system; at `651ead3`, the
+relay lockout's *decision* side is tested while its *persistence* side is not,
+so a change to `_dump` or `async_load` could break the carry-over with every
+existing test still green; and, newly at `9a41cbf`, the publication pipeline's
+two Python components are well tested while **the workflows that wire them
+together are not executed anywhere** — a YAML or shell mistake in `release-rc.yml`
+surfaces as a candidate that is wrong or missing, with every test green.
 
 ---
 
@@ -642,6 +835,8 @@ with every existing test still green.
 - `AGENTS.md` — the behaviour and entity contract this diagram must not drift
   from, plus the validation commands
 - `CONTRIBUTING.md` — dev environment, the two local commands, PR conventions
+- `docs/releases.md` — the two channels, how a candidate is cut, how to put one
+  controller on the candidate channel, and why the trigger is not a clock (§5.1)
 - `custom_components/boiler_heat_demand/demand.py` — read this before changing
   any decision; it is the whole state machine, in one file, with no HA imports
 - `tests/test_ha_glue.py` — the honest statement of which §1 edges are actually
