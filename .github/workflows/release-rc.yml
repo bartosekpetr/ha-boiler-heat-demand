@@ -1,14 +1,30 @@
 name: Release candidate
 
-# Nightly release-candidate channel. When main has moved since the last version
-# tag and the Validate workflow is green for that exact commit, this bumps the
-# manifest to the next X.Y.Z-rc.N, tags it and publishes a GitHub *pre-release*.
-# Stable installs never see it; a test controller with pre-releases enabled for
-# this repository picks it up on its own. See docs/releases.md.
+# Release-candidate channel. When main has moved since the last version tag and
+# the Validate workflow is green for that exact commit, this bumps the manifest
+# to the next X.Y.Z-rc.N, tags it and publishes a GitHub *pre-release*. Stable
+# installs never see it; a test controller with pre-releases enabled for this
+# repository picks it up on its own. See docs/releases.md.
+#
+# The trigger is Validate going green on main, not a clock. GitHub's scheduled
+# runs are queued at low priority for a quiet repository: measured on this one
+# they started 4 to 7.5 hours after the cron, every day for twelve days, and on
+# 2026-12-01 both scheduled runs were dropped entirely. A push-driven event is
+# delivered in seconds, so a candidate now appears a couple of minutes after a
+# merge instead of some time the following morning. The cron below is kept only
+# as a backstop; every guard in the job is unchanged, so it still publishes only
+# when there is something new to publish.
 
 on:
+  workflow_run:
+    workflows: ["Validate"]
+    types: [completed]
+    # The head branch of the Validate run, so pull-request validation does not
+    # cut a candidate from a branch that has not landed.
+    branches: [main]
   schedule:
-    # Nightly. Deliberately off the hour, since scheduled runs queue worst at :00.
+    # Backstop only. Deliberately off the hour, since scheduled runs queue worst
+    # at :00.
     - cron: "41 2 * * *"
   workflow_dispatch:
     inputs:
@@ -27,7 +43,20 @@ concurrency:
 jobs:
   candidate:
     runs-on: ubuntu-latest
+    # A red Validate run should not even start this job. The "Is Validate green
+    # for this commit?" step below still re-checks against the commit actually
+    # being released, which is the guard that matters; this only keeps failed
+    # runs out of the Actions list.
+    if: >-
+      github.event_name != 'workflow_run'
+      || github.event.workflow_run.conclusion == 'success'
     steps:
+      # No explicit ref: on a workflow_run event the checkout is the default
+      # branch's tip, which is what a candidate is cut from. That can be newer
+      # than the commit whose Validate run triggered this, so the green-Validate
+      # check below is re-run against the tip rather than inherited from the
+      # event. If the tip is not green yet, this run skips and the next Validate
+      # to finish triggers another one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -35,6 +64,10 @@ jobs:
           # needs the checkout credentials to stay available.
           persist-credentials: true
 
+      # Also the loop guard. The bump commit this job pushes leaves a v* tag on
+      # main's tip, so a second run triggered after it publishes nothing. (It
+      # cannot normally be triggered at all: pushes made with the built-in
+      # GITHUB_TOKEN do not start workflows, so no Validate runs on the bump.)
       - name: Has main moved since the last release?
         id: changes
         env:
