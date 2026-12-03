@@ -4,7 +4,7 @@ What this integration is made of, which surface each module owns, and which way
 data flows across every edge — from a thermostatic radiator valve's `climate`
 state to a relay service call, and back.
 
-*Diagram current as of `9a41cbf` — 2026-12-02.* Kept up to date by the
+*Diagram current as of `b3e372c` — 2026-12-03.* Kept up to date by the
 "Architecture diagram upkeep — HA boiler demand" routine, which re-checks this
 file against the commits made since that baseline whenever work happens in the
 project.
@@ -12,13 +12,23 @@ project.
 Derived entirely from this repository: `custom_components/boiler_heat_demand/`,
 `tests/`, `scripts/`, `.github/workflows/` (`validate.yml`, `release.yml`,
 `release-rc.yml`), `README.md`, `docs/releases.md`, `AGENTS.md` and
-`CONTRIBUTING.md` at commit `9a41cbf` ("Cut candidates when Validate goes green,
-not on a clock"; `manifest.json` version `0.6.1`). Since the previous baseline
+`CONTRIBUTING.md` at commit `b3e372c` ("Release candidate 0.6.2-rc.2";
+`manifest.json` version `0.6.2-rc.2`). Since the previous baseline
 `b837a74` the control loop did not change at all: the only commit touching
 integration code is `f225753`, which adds `learning.describe_model` and publishes
 its output as attributes on the *Rooms learned* sensor (§4.3, §4.6). What did
 change is outside the loop and is new to this document — a **release pipeline
-that publishes this repository to the world with nobody acting** (§5.1). **No live
+that publishes this repository to the world with nobody acting** (§5.1).
+
+That pipeline has since run on its own. The whole of `9a41cbf..b3e372c` is two
+`github-actions[bot]` commits that rewrite one quoted version string, and the two
+annotated tags `v0.6.2-rc.1` and `v0.6.2-rc.2` that now sit on `main` — the first
+output of the mechanism §5.1 describes, produced with nobody in the repository
+acting. No component, responsibility or edge changed, so §1–§4 and §6 are carried
+forward byte-for-byte; what moved is §8's confidence rows for the pipeline, now
+that two candidates exist to read, and one property of §5.1 that re-checking the
+triggers made sharper — `Validate` has no path filter, so **this very commit, which
+changes nothing but this file, is releasable**. **No live
 Home Assistant, boiler, relay or valve was touched.** Every edge below is
 marked `measured-by-test`, `observed-only` or
 `inferred` in §8, and the places that were never probed are named there rather
@@ -556,7 +566,7 @@ YAML once.
 | **A HACS / Marketplace auto-update of this integration** | replaces the whole folder, card file included. Until HA is **restarted** the card route is not re-registered, and until the browser refetches, **a live browser can run a card from a different version than the backend** | reinstall the previous release |
 | **An HA area rename or reassignment** | nothing, until someone ticks *Re-detect rooms*. Stored `rooms` is a snapshot. When it is re-run, renamed rooms get new learner keys and **start learning from zero** | none — the old models are orphaned, not restored |
 | **A `climate` entity-id rename** for a valve with no room | same: that valve's room key changes, its model is orphaned | none |
-| **A merge to `main` whose Validate run goes green** | `release-rc.yml` bumps `manifest.json`, commits that bump to `main` as `github-actions[bot]`, tags `vX.Y.Z-rc.N` and publishes a **public pre-release**, a couple of minutes after the merge, with nobody approving the publication | the release can be deleted; the published **asset cannot be unpublished**. §5.1 |
+| **Any commit to `main` whose Validate run goes green** — `Validate` is `on: push` with **no path filter**, so a README or docs-only commit qualifies exactly as a code merge does | `release-rc.yml` bumps `manifest.json`, commits that bump to `main` as `github-actions[bot]`, tags `vX.Y.Z-rc.N` and publishes a **public pre-release**, a couple of minutes after the merge, with nobody approving the publication | the release can be deleted; the published **asset cannot be unpublished**. §5.1 |
 | **Dependabot** bumps the SHA-pinned CI actions and `pytest-homeassistant-custom-component==0.13.375` | CI only; actions are SHA-pinned and the HA test dep is version-pinned, deliberately **not** a runtime requirement | revert the PR |
 | **A GitHub Actions runner image**, or the `git`, `gh` and `python3` inside it | all three workflows shell out to unpinned tooling; only the `actions/*` steps are SHA-pinned. `setup-python` asks for `3.14` | none — the image is GitHub's |
 | **A valve or sensor simply going quiet** | after `valve_timeout_minutes` it is treated as unavailable; a whole room unresponsive follows the configured failsafe (`ignore` / `call_for_heat` / `hold_last`) | n/a — this is designed behaviour |
@@ -647,7 +657,7 @@ flowchart TB
     HACS2 -->|"(5) replaces the whole folder;<br/>card route waits for an HA start"| INST["The installation"]
 ```
 
-Five properties of this pipeline are not what the picture suggests:
+Six properties of this pipeline are not what the picture suggests:
 
 1. **A candidate is cut from `main`'s tip, not from the commit that woke the
    workflow.** The checkout step passes no `ref`, so it takes the default
@@ -683,6 +693,15 @@ Five properties of this pipeline are not what the picture suggests:
    a commit with nothing releasable is not a failure. Nothing anywhere turns red
    to announce "no candidate today" — the signal is the absence of a release,
    which is exactly the signal a reader is least likely to go looking for.
+6. **What the commit contained is never consulted.** `Validate` is `on: push`
+   with no `paths` filter, and `release-rc.yml` keys only off that workflow's
+   conclusion and head branch. So **a commit that touches nothing but this
+   document cuts a public release candidate** just as a change to `decide` would.
+   Nothing in the pipeline distinguishes a behaviour change from a copy edit, and
+   the guard against a flood of candidates is only the `v*`-tag check on the tip —
+   which the previous commit's own bump satisfies. The practical rule for anyone
+   working in this repository: a docs-only change still lands through a pull
+   request, because merging it publishes a version.
 
 The `workflow_run` trigger replaced a cron at `9a41cbf` for a measured reason,
 not a stylistic one: scheduled runs on this repository started 4 to 7.5 hours
@@ -771,6 +790,7 @@ Read the symptom, suspect the right component. Several rows are **not faults.**
 | A candidate was cut from a commit newer than the one whose Validate went green | **by design** | the checkout takes main's tip and re-checks Validate against it; §5.1 |
 | A `v*` tag sits in the repository with no release | `release.yml` never ran for it — pushed before the workflow existed, or pushed with `GITHUB_TOKEN` | Actions → *Release* → **Run workflow** with the tag. It refuses if `manifest.json` does not match the tag |
 | `main`'s `manifest.json` says `0.6.2-rc.3` | **not a fault** | between stable releases the bot's bump commit is on main; `rc_version.py` reads it as the base for the next candidate |
+| A candidate was published for a commit that changed only docs or the README | **not a fault** — by design, and usually unwanted | `Validate` has no path filter and `release-rc.yml` never inspects the diff; §5.1 property 6. Land docs through a pull request if you do not want the version to move |
 | A controller updated itself to an `-rc` version unasked | the controller's Marketplace *Pre-release* switch | that switch is a HACS entity, not one of this integration's eleven; §2 |
 | Validate fails only at *Check no house data is publishable* | `scripts/check_no_house_data.py` — and read it as a real finding before anything else | it refuses controller addresses, tokens, `.storage`/registry/recorder paths, and data files shaped like a state pull. Do not relax the gate to make a commit pass (`AGENTS.md`) |
 
@@ -785,7 +805,7 @@ live hardware. No live Home Assistant, relay, boiler or valve was contacted.
 | edge | status |
 |---|---|
 | `demand.py` decision logic: parsing, staleness, aggregation, all three demand modes, `decide` arbitration, area grouping, PID scoring | ✅ **measured-by-test** — `tests/test_demand.py`, 40 tests, pure functions |
-| `learning.py` model, clamping on load, coast/overshoot gates | ✅ **measured-by-test** — `tests/test_learning.py`, 9 tests |
+| `learning.py` model, clamping on load, coast/overshoot gates | ✅ **measured-by-test** — `tests/test_learning.py`, 10 tests |
 | `describe_model`'s two derived degrees, for a ready and a not-ready model | ✅ **measured-by-test** — `tests/test_learning.py::test_describe_model_not_ready_and_ready` |
 | *Rooms learned* actually publishing those attributes through `LearningSensor` | ⚪ **inferred** — the test covers `describe_model`, not the sensor's `extra_state_attributes`, and nothing asserts that `controller.start_deficit` is the value handed to it |
 | state machine → `_snapshot` → PID source resolution (device sensor, climate attribute, legacy entry) | ✅ **measured-by-test** — `tests/test_ha_glue.py` against real device/entity registries |
@@ -810,8 +830,10 @@ live hardware. No live Home Assistant, relay, boiler or valve was contacted.
 | config-flow behaviour against a large real installation (dozens of devices, mixed areas) | ⚪ **not probed** |
 | `scripts/rc_version.py` version maths, including the manifest-ahead case | ✅ **measured-by-test** — `tests/test_rc_version.py` |
 | `scripts/check_no_house_data.py` path, address, credential and state-pull rules | ✅ **measured-by-test** — `tests/test_no_house_data.py`, itself the one file exempt from the content rules so that it can contain what they refuse |
-| `release-rc.yml` and `release.yml` end to end — the `workflow_run` trigger, both skips, the `--atomic` push, `gh release create --prerelease` | ⚪ **inferred** — YAML and shell read only. Nothing in this repository executes a workflow, so the only evidence the pipeline works is the releases it has already published |
-| `GITHUB_TOKEN` pushes not triggering workflows — the loop guard of §5.1 | ⚪ **inferred from GitHub's documented behaviour**, not from an observed run here. If it ever stopped holding, the `v*`-tag check in `release-rc.yml` and the "already released" check in `release.yml` are the second line |
+| `release-rc.yml`'s happy path — bump, commit as `github-actions[bot]`, annotated tag, `--atomic` push of both | 🟡 **observed-only, from the repository's own git history** — `9a41cbf..b3e372c` contains exactly two bot bump commits and the two annotated tags `v0.6.2-rc.1` / `v0.6.2-rc.2` resolving to them, on 2026-12-01 and 2026-12-02. That is the artefact of two real runs, read after the fact from `git log` and `git cat-file`; the runs themselves were not watched and no workflow was executed by this routine |
+| `rc_version.py`'s output *in situ* — "newest stable tag + 1 patch", then `rc.N+1` | 🟡 **observed-only** — `v0.6.1` → `0.6.2-rc.1` → `0.6.2-rc.2` is what the tags show. Consistent with `tests/test_rc_version.py`, but this is the arithmetic having run for real rather than a test asserting it |
+| `release-rc.yml`'s and `release.yml`'s remaining paths — both skip branches, `gh release create --prerelease`, the gate fetched from `main`, the release-notes range | ⚪ **inferred** — YAML and shell read only. Nothing in this repository executes a workflow, and **this routine did not query the GitHub Releases API**, so that a *pre-release object* exists for either tag is not established here: the tags are, the releases are not |
+| `GITHUB_TOKEN` pushes not triggering workflows — the loop guard of §5.1 | ⚪ **still inferred from GitHub's documented behaviour.** The history is consistent with it — no candidate followed `a01dd7f` until a human merged `2686aa7` — but that proves nothing, because the `v*`-tag check on the tip would have stopped a re-trigger at exactly the same point. The two guards are **indistinguishable from the outside**, so observing no runaway does not confirm which one held |
 | scheduled-run latency on this repository — 4 to 7.5 h late for twelve days, both runs dropped on 2026-12-01 | 🟡 **observed-only, and not this routine's measurement** — recorded in `release-rc.yml`'s header comment and `docs/releases.md` at `9a41cbf`. A fact about those dates, not a standing property of GitHub |
 | HACS/Marketplace honouring the pre-release flag, and the *Pre-release* switch gating it | ⚪ **inferred** — read from HACS's documented behaviour and `README.md`. This routine installs nothing and contacted no controller |
 
@@ -821,10 +843,19 @@ does); the `notify` path — the one that is supposed to wake a human when the
 relay is stuck — is the least exercised edge in the system; at `651ead3`, the
 relay lockout's *decision* side is tested while its *persistence* side is not,
 so a change to `_dump` or `async_load` could break the carry-over with every
-existing test still green; and, newly at `9a41cbf`, the publication pipeline's
+existing test still green; and, since `9a41cbf`, the publication pipeline's
 two Python components are well tested while **the workflows that wire them
 together are not executed anywhere** — a YAML or shell mistake in `release-rc.yml`
 surfaces as a candidate that is wrong or missing, with every test green.
+
+The fourth gap has narrowed but not closed. Two candidates have now been cut for
+real, so the happy path has been exercised once by the repository itself rather
+than only read — but that is evidence about **one** path. Every branch a reader
+would actually want assurance on is still unexecuted: both skips, the
+house-data gate inside the release workflows, `release.yml`'s manifest-matches-tag
+refusal, and the release-notes range. The one that would bite hardest is the gate,
+because it is the step that exists precisely to stop something irreversible, and
+the only occasion it ever runs in a release workflow is the run that publishes.
 
 ---
 
