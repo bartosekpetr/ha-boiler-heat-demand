@@ -3,4 +3,4 @@ pytest-homeassistant-custom-component==0.13.375
 # this p-h-c-c release still patches in an autouse session fixture, so every
 # test errors at setup. Remove this pin once p-h-c-c ships a release that
 # patches the new name (recover_adapter_with_result). See SMA-1509.
-habluetooth<10
+habluetooth<11
