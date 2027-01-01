@@ -506,8 +506,12 @@ class BoilerController:
             was_on, changed_at = self._restored_change
             self._restored_change = None
             if was_on == boiler_is_on:
-                age = max(0.0, dt_util.utcnow().timestamp() - changed_at)
-                self._last_change = time.monotonic() - age
+                age = dt_util.utcnow().timestamp() - changed_at
+                # A negative age means the wall clock is behind the persisted
+                # time (e.g. NTP not synced yet after a power cut). Treat the
+                # lockout as expired rather than re-arming it for its full window.
+                if age >= 0:
+                    self._last_change = time.monotonic() - age
         since = None
         if self._last_change is not None:
             since = time.monotonic() - self._last_change

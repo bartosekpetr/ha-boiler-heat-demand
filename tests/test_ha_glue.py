@@ -804,6 +804,24 @@ async def test_min_on_lockout_survives_a_reload(hass, freezer):
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
+async def test_persisted_lockout_in_the_future_counts_as_expired(hass):
+    """A clock behind the persisted time must not re-arm the lockout."""
+    off_calls = async_mock_service(hass, "switch", "turn_off")
+    hass.states.async_set("switch.boiler", "on")
+    hass.states.async_set(
+        "climate.living_room",
+        "heat",
+        {"temperature": 20, "current_temperature": 21},
+    )
+    controller = BoilerController(hass, _restart_entry())
+    controller._restored_change = (True, dt_util.utcnow().timestamp() + 3600)
+
+    await controller.async_evaluate()
+
+    assert [c.data["entity_id"] for c in off_calls] == ["switch.boiler"]
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
 async def test_persisted_lockout_is_ignored_when_the_relay_changed_meanwhile(hass):
     off_calls = async_mock_service(hass, "switch", "turn_off")
     hass.states.async_set("switch.boiler", "on")

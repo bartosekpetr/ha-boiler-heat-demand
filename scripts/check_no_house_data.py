@@ -52,7 +52,7 @@ from collections.abc import Iterable, Mapping
 # A data file with at least this many distinct entity IDs is an export of
 # somebody's instance, not an example. The documentation files are exempt from
 # this rule entirely; see the module docstring.
-ENTITY_ID_LIMIT = 10
+ENTITY_ID_LIMIT = 5
 
 DATA_SUFFIXES = frozenset({".json", ".yaml", ".yml", ".csv", ".txt"})
 
