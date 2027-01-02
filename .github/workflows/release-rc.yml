@@ -46,10 +46,15 @@ jobs:
     # A red Validate run should not even start this job. The "Is Validate green
     # for this commit?" step below still re-checks against the commit actually
     # being released, which is the guard that matters; this only keeps failed
-    # runs out of the Actions list.
+    # runs out of the Actions list. The head_repository test matters because the
+    # `branches` filter above matches only the head branch *name*: a fork PR
+    # from a branch called "main" would otherwise start this job.
     if: >-
       github.event_name != 'workflow_run'
-      || github.event.workflow_run.conclusion == 'success'
+      || (
+        github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+      )
     steps:
       # No explicit ref: on a workflow_run event the checkout is the default
       # branch's tip, which is what a candidate is cut from. That can be newer

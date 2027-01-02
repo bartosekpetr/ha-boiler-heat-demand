@@ -138,6 +138,19 @@ def test_an_entity_export_is_refused():
     assert "distinct entity IDs in a data file" in findings[0]
 
 
+def test_a_small_instance_export_is_refused():
+    export = json.dumps(
+        {
+            "relay": "switch.boiler",
+            "valves": ["climate.lounge", "climate.hall", "climate.kitchen"],
+            "outdoor": "sensor.outdoor_temperature",
+        }
+    )
+    findings = scan({"fixtures/export.json": export})
+    assert len(findings) == 1
+    assert "distinct entity IDs in a data file" in findings[0]
+
+
 def test_a_small_data_fixture_is_allowed():
     fixture = json.dumps(
         {"valves": ["climate.a", "climate.b"], "relay": "switch.boiler"}
